@@ -45,7 +45,6 @@ module MobileHostNode
         string binderModule = default("binder");
 
 		bool isMobile = default(true);
-		bool isMobilityAware = default(false);	// param to enable app migration - ~make MEC host mobility aware
 		
         //# Apps
         int numApps = default(0);   // no of apps.
