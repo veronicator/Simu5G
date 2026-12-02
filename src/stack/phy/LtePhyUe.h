@@ -73,6 +73,11 @@ class LtePhyUe : public LtePhyBase
     double hysteresisFactor_;
 
     /**
+     * hysteresis margin value - ned parameter
+     */
+    double handoverHysteresisDb_;
+
+    /**
      * Time interval elapsing from the reception of the first handover broadcast message
      * to the beginning of the handover procedure.
      * It must be a small number greater than 0 to ensure that all broadcast messages

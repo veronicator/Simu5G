@@ -30,6 +30,8 @@ simple LtePhyUe extends LtePhyBase
         string ip2nicModule = default("^.ip2nic");
         string feedbackGeneratorModule = default("^.dlFbGen"); // TODO or "^.nrDlFbGen"
 
+        double handoverHysteresisDb @unit("dB") = default(1.0dB);
+
         // if true, get minRssi from PhyPisaData
         bool minRssiDefault = default(true);
 

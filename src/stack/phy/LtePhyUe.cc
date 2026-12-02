@@ -50,9 +50,10 @@ void LtePhyUe::initialize(int stage)
         else
             minRssi_ = par("minRssi").doubleValue();
 
+        handoverHysteresisDb_ = par("handoverHysteresisDb").doubleValue();
         currentMasterRssi_ = -999.0;
         candidateMasterRssi_ = -999.0;
-        hysteresisTh_ = 0;
+        hysteresisTh_ = handoverHysteresisDb_;
         hysteresisFactor_ = 10;
         handoverDelta_ = 0.00001;
 
@@ -629,10 +630,11 @@ void LtePhyUe::emitMobilityStats()
 
 double LtePhyUe::updateHysteresisTh(double v)
 {
-    if (hysteresisFactor_ == 0)
-        return 0;
-    else
-        return v / hysteresisFactor_;
+//    if (hysteresisFactor_ == 0)
+//        return 0;
+//    else
+//        return v / hysteresisFactor_;
+    return handoverHysteresisDb_;
 }
 
 void LtePhyUe::deleteOldBuffers(MacNodeId masterId)
