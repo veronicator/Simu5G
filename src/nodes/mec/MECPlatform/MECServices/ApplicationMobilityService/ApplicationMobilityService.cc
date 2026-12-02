@@ -981,7 +981,8 @@ void ApplicationMobilityService::handleCellChangeNotification(const nlohmann::or
                     }
 
                     // The MEO may already have applied the host's serving-area update
-                    // before its HMS notification reaches the AMS.
+                    // before its HMS notification reaches the AMS. It alone knows if
+                    // another migration is still in flight, so forward the UE event.
                     const bool hostAlreadyServesTarget =
                         mecPlatformManager_->isMecHostServingCell(
                             regInfo->getMecHostName(), trgEcgi.getCellId());
@@ -991,12 +992,12 @@ void ApplicationMobilityService::handleCellChangeNotification(const nlohmann::or
                             pendingIds.erase(
                                 std::remove(pendingIds.begin(), pendingIds.end(), contextId),
                                 pendingIds.end());
+                            pendingHostMigration = false;
                         }
                         EV << "AMS::CellChangeNotification - current MEC host "
                            << regInfo->getMecHostName() << " serves target cell "
-                           << trgEcgi.getCellId() << "; no UE app migration needed for contextId="
-                           << contextId << endl;
-                        continue;
+                           << trgEcgi.getCellId() << "; forwarding contextId=" << contextId
+                           << " to MEO to account for any in-flight migration" << endl;
                     }
 
                     if (devInfo.getAppMobilityServiceLevelString() == "APP_MOBILITY_NOT_ALLOWED") {
@@ -1020,7 +1021,7 @@ void ApplicationMobilityService::handleCellChangeNotification(const nlohmann::or
             }
 
             if (!migratableContextIds.empty()) {
-                EV << "AMS::CellChangeNotification - trigger migration for "
+                EV << "AMS::CellChangeNotification - forwarding UE mobility request for "
                    << migratableContextIds.size() << " app context(s)" << endl;
                 mecPlatformManager_->triggerMecAppMigration(simTime(), notificationTimestamp,
                     ueAssociateId, migratableContextIds, srcEcgi.getCellId(), trgEcgi.getCellId());
