@@ -65,10 +65,10 @@ simple UERequestCbrApp like IApp
         @statistic[instantiationTime](title="appInstantiationTime"; unit="s"; source="instantiationTime"; record=stats,mean);
 
         @signal[migrationTime];
-        @statistic[migrationTime](title="appMigrationTime"; unit="s"; source="migrationTime"; record=last,mean,count);
+        @statistic[migrationTime](title="appMigrationTime"; unit="s"; source="migrationTime"; record=vector,mean,count);
 
         @signal[migrationTimeTotal];
-        @statistic[migrationTimeTotal](title="appMigrationTimeTotal"; unit="s"; source="migrationTimeTotal"; record=last,mean);
+        @statistic[migrationTimeTotal](title="appMigrationTimeTotal"; unit="s"; source="migrationTimeTotal"; record=vector,mean);
 
 
     gates:
