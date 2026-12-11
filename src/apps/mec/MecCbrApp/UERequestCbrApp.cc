@@ -312,7 +312,8 @@ void UERequestCbrApp::sendRequest()
     inet::Packet *pkt = new inet::Packet("RequestResponseAppPacket");
     auto req = inet::makeShared<RequestResponseAppPacket>();
     req->setType(UEAPP_REQUEST);
-    req->setSno(sno_++);
+    const unsigned int requestSno = sno_++;
+    req->setSno(requestSno);
     req->setRequestSentTimestamp(simTime());
     req->setChunkLength(requestPacketSize_);
     req->addTagIfAbsent<inet::CreationTimeTag>()->setCreationTime(simTime());

@@ -1074,8 +1074,9 @@ void ApplicationMobilityService::handleCellChangeNotification(const nlohmann::or
                             << " decision=forward-to-MEO" << endl;
 
                     if (std::find(migratableContextIds.begin(), migratableContextIds.end(), contextId) ==
-                            migratableContextIds.end())
+                            migratableContextIds.end()) {
                         migratableContextIds.push_back(contextId);
+                    }
                 }
             }
 

@@ -168,7 +168,6 @@ class MecOrchestrator : public cSimpleModule, public inet::TcpSocket::ICallback
      */
     void stopMigratedMecApp(bool result, int ueAppId, int migrationId);
 
-    void migrateAllMecApps(cMessage *msg);
     /**
      * mec app migration triggered after mec host handover
      */
@@ -181,7 +180,7 @@ class MecOrchestrator : public cSimpleModule, public inet::TcpSocket::ICallback
     void sendCreateAppContextAck(bool result, unsigned int requestSno, int contextId = -1);
     void sendDeleteAppContextAck(bool result, unsigned int requestSno, int contextId = -1);
     // send migrateAppContextMsg to UALCMP and schedule timer for trigger stop old MecApp instance
-    void sendMigrateAppContext(bool result, int ueAppId, int contextId, int migrationId);
+    void sendMigrateAppContext(bool result, int ueAppId, int contextId, int migrationId, simtime_t mepmSentTime);
 
     /*
      * This method selects the most suitable MEC host where to deploy the MEC app.

@@ -106,8 +106,6 @@ void MecOrchestrator::handleMessage(cMessage *msg)
                 migrateMecApp(pkt);
             else if (!strcmp(mepmMsg->getType(), MIGRATE_MEAPPS))
                 migrateMecApps(pkt);
-            else if (!strcmp(mepmMsg->getType(), MIGRATE_MEAPPS_REQ))
-                migrateAllMecApps(pkt);
             else
                 throw cRuntimeError("MecOrchestrator::handleMessage - unexpected deferred migration type '%s'",
                         mepmMsg->getType());
@@ -127,7 +125,7 @@ void MecOrchestrator::handleMessage(cMessage *msg)
 
             else if (strcmp(meoMsg->getType(), MIGRATE_CONTEXT_APP) == 0)
                 sendMigrateAppContext(meoMsg->getSuccess(), meoMsg->getRequestId(),
-                        meoMsg->getContextId(), meoMsg->getMigrationId());
+                        meoMsg->getContextId(), meoMsg->getMigrationId(), meoMsg->getTimestamp());
 
             else if (strcmp(meoMsg->getType(), STOP_MIGRATED_INSTANCE_APP) == 0) {
                 stopMigratedMecApp(meoMsg->getSuccess(), meoMsg->getRequestId(),
@@ -206,12 +204,9 @@ void MecOrchestrator::socketDataArrived(inet::TcpSocket *socket, inet::Packet *m
 
         while (queue.has<MECMessage>(b(-1))) {
             auto mepmMsg = queue.pop<MECMessage>(b(-1));
-            // from mepm -> migrateMsg
-            if (!strcmp(mepmMsg->getType(), MIGRATE_MEAPPS_REQ)) {
-                migrateAllMecApps(new Packet("MigrateAppMessage", mepmMsg));
-            }
 
-            else if (!strcmp(mepmMsg->getType(), MIGRATE_MEAPP)) {
+            // from mepm -> migrateMsg
+            if (!strcmp(mepmMsg->getType(), MIGRATE_MEAPP)) {
                 auto triggerMsg = inet::dynamicPtrCast<const TriggerMigrationAppMessage>(mepmMsg);
                 if (triggerMsg == nullptr)
                     throw cRuntimeError("MecOrchestrator::socketDataArrived - invalid MIGRATE_MEAPP message");
@@ -689,6 +684,7 @@ void MecOrchestrator::migrateMecApp(cMessage *msg) {
                                << " migrationId=" << migrationId << endl;
                             auto createAppMsg = inet::makeShared<CreateAppMessage>();
                             createAppMsg->setType(MIGRATE_MEAPP);
+                            // createAppMsg->setTimestamp(simTime());
                             createAppMsg->setMigrationId(migrationId);
 
                             createAppMsg->setUeAppID(oldMecApp.mecUeAppID);
@@ -946,118 +942,6 @@ void MecOrchestrator::migrateMecApps(cMessage *msg) {
     delete pkt;
 }
 
-void MecOrchestrator::migrateAllMecApps(cMessage *msg) {
-    Enter_Method_Silent("MecOrchestrator::migrateAllMecApps");
-
-    EV << "MecOrchestrator::migrateAllMecApps" << endl;
-
-    inet::Packet *pkt = check_and_cast<inet::Packet *>(msg);
-    auto mepmMsg = pkt->peekAtFront<MigrateAppMessage>();
-    int mepmId = mepmMsg->getMepmId();
-
-    for (const auto& contextApp : meAppMap) {
-        const auto& activeApp = contextApp.second;
-        if (activeApp.lifecycle == MecAppLifecycle::ACTIVE &&
-                activeApp.mecpm->getId() == mepmId &&
-                tmpMeAppMap.find(activeApp.contextId) != tmpMeAppMap.end()) {
-            deferMigrationRequest(pkt);
-            return;
-        }
-    }
-
-    MigrationMecServiceSelectionBased *migrationSelectionPolicy = dynamic_cast<MigrationMecServiceSelectionBased *> (mecHostSelectionPolicy_);
-    for (const auto& contextApp : meAppMap) {
-        if (contextApp.second.lifecycle == MecAppLifecycle::ACTIVE &&
-                contextApp.second.mecpm->getId() == mepmId) {
-
-            auto oldMecApp = contextApp.second;
-            int contextId = oldMecApp.contextId;
-            if (tmpMeAppMap.find(contextId) != tmpMeAppMap.end()) {
-                deferMigrationRequest(pkt);
-                return;
-            }
-
-            auto it = mecApplicationDescriptors_.find(oldMecApp.appDId);
-            if (it == mecApplicationDescriptors_.end()) {
-                // this should not happen bc the appDid is in the mecAppMap, so the mecApp is already instantiated at least once
-                EV << "MecOrchestrator::migrateAllMecApps - Application package with AppDId[" << oldMecApp.appDId << "] not onboarded." << endl;
-//                sendCreateAppContextAck(false, contAppMsg->getRequestId());
-                continue;
-            }
-
-            const ApplicationDescriptor& desc = it->second;
-            auto* mecHostName = oldMecApp.mecHost->getName();
-            cModule *bestHost = migrationSelectionPolicy->findNewBestMecHost(desc, mecHostName);
-
-            if (bestHost != nullptr) {
-                int migrationId = nextMigrationId_++;
-                auto createAppMsg = inet::makeShared<CreateAppMessage>();
-                createAppMsg->setType(MIGRATE_MEAPP);
-                createAppMsg->setMigrationId(migrationId);
-
-                createAppMsg->setUeAppID(oldMecApp.mecUeAppID);
-                createAppMsg->setMEModuleName(desc.getAppName().c_str());
-                createAppMsg->setMEModuleType(desc.getAppProvider().c_str());
-
-                createAppMsg->setRequiredCpu(desc.getVirtualResources().cpu);
-                createAppMsg->setRequiredRam(desc.getVirtualResources().ram);
-                createAppMsg->setRequiredDisk(desc.getVirtualResources().disk);
-
-                // This field is useful for MEC services not ETSI MEC compliant (e.g. OMNeT++ like)
-                // In such cases, the VIM must connect the gates between the MEC application and the service
-
-                // Insert OMNeT like services, only one is supported for now
-                if (!desc.getOmnetppServiceRequired().empty())
-                    createAppMsg->setRequiredService(desc.getOmnetppServiceRequired().c_str());
-                else
-                    createAppMsg->setRequiredService("NULL");
-
-                createAppMsg->setContextId(contextId);
-
-                inet::B msgSize = inet::B(80 + strlen(createAppMsg->getType()) + strlen(createAppMsg->getSourceAddress())
-                        + strlen(createAppMsg->getDestinationAddress()) + strlen(createAppMsg->getDestinationMecAppAddress()) + strlen(createAppMsg->getMEModuleType())
-                        + strlen(createAppMsg->getMEModuleName()) + strlen(createAppMsg->getRequiredService()) + strlen(createAppMsg->getProvidedService())
-                        + sizeof(migrationId));
-                createAppMsg->setChunkLength(msgSize);
-
-                // create pkt to send through socket to the mepm on the new mec host
-                inet::Packet *newPkt = new inet::Packet("CreateAppMessage");   // new app creation
-                newPkt->insertAtBack(createAppMsg);
-
-
-                // Add the new MEC app in the map structure
-                mecAppMapEntry newMecApp;
-                newMecApp.appDId = oldMecApp.appDId;
-                newMecApp.mecUeAppID = oldMecApp.mecUeAppID;
-                newMecApp.mecHost = bestHost;
-                newMecApp.ueAddress = oldMecApp.ueAddress;
-                newMecApp.vim = bestHost->getSubmodule("vim");
-                newMecApp.mecpm = bestHost->getSubmodule("mecPlatformManager");
-
-                newMecApp.mecAppName = desc.getAppName().c_str();
-                newMecApp.migrationId = migrationId;
-                newMecApp.lifecycle = MecAppLifecycle::MIGRATION_TARGET;
-
-                tmpMeAppMap[contextId] = newMecApp;
-
-                MecPlatformManager *mecpm = check_and_cast<MecPlatformManager *>(newMecApp.mecpm);
-
-                inet::L3Address mepmAddress = mecpm->getMepmAddress();
-                int sockId = mepmSockets_[mepmAddress];
-                inet::TcpSocket *socket = check_and_cast_nullable<inet::TcpSocket *>(sockets_.getSocketById(sockId));
-
-                socket->send(newPkt);
-            }
-            else {
-                // throw cRuntimeError("MecOrchestrator::startMECApp - A suitable MEC host has not been selected");
-                EV << "MecOrchestrator::migrateAllMecApps - A suitable MEC host has not been selected, the MECApp cannot be migrated" << endl;
-
-            }
-        }
-    }
-    delete pkt;
-}
-
 void MecOrchestrator::sendDeleteAppContextAck(bool result, unsigned int requestSno, int contextId)
 {
     EV << "MecOrchestrator::sendDeleteAppContextAck - result: " << result << " reqSno: " << requestSno << " contextId: " << contextId << endl;
@@ -1204,7 +1088,7 @@ void MecOrchestrator::handleMigrateAppAck(cMessage *msg)
 
 }
 
-void MecOrchestrator::sendMigrateAppContext(bool result, int ueAppId, int contextId, int migrationId) {
+void MecOrchestrator::sendMigrateAppContext(bool result, int ueAppId, int contextId, int migrationId, simtime_t mepmSentTime) {
     EV << "MecOrchestrator::sendMigrateAppContext - result: " << result << " reqSno: "
        << ueAppId << " contextId: " << contextId << " migrationId: " << migrationId << endl;
     auto targetIt = tmpMeAppMap.find(contextId);

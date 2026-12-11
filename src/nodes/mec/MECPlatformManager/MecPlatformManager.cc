@@ -210,28 +210,6 @@ void MecPlatformManager::triggerMecAppsMigration(simtime_t startMigration, simti
     meoSocket_.send(newPkt);
 }
 
-/*
- * request migration of MecApps to another MecHost after source MEC host handover
- */
-void MecPlatformManager::migrateMecAppsReq()
-{
-    Enter_Method_Silent("MecPlatformManager::migrateMEAppsReq");
-
-    EV << "MecPlatformManager::migrateMEAppsReq" << endl;
-
-    inet::Packet *newPkt = new inet::Packet("MigrateAppMessage");
-    auto migrateMsgReq = inet::makeShared<MigrateAppMessage>();
-    migrateMsgReq->setType(MIGRATE_MEAPPS_REQ);
-    migrateMsgReq->setMepmAddress(mepmAddress_.str().c_str());
-    migrateMsgReq->setMepmId(getId());
-    inet::B msgSize = inet::B(40 + strlen(migrateMsgReq->getType()) + strlen(migrateMsgReq->getMepmAddress()));
-    migrateMsgReq->setChunkLength(msgSize);
-
-    newPkt->insertAtBack(migrateMsgReq);
-    meoSocket_.send(newPkt);
-
-}
-
 // instancing the requested MECApp (called by socketDataArrived)
 void MecPlatformManager::instantiateMigratingMecApp(cMessage *msg)
 {
@@ -357,9 +335,9 @@ void MecPlatformManager::registerMecServiceReference(MecServiceBase *mecService,
 }
 
 void MecPlatformManager::manageUpdateServingAreaResponse(cMessage *msg) {
-    Enter_Method_Silent("MecPlatformManager::manageUpdateResponse");
+    Enter_Method_Silent("MecPlatformManager::manageUpdateServingAreaResponse");
 
-    EV << "MecPlatformManager::manageUpdateResponse" << endl;
+    EV << "MecPlatformManager::manageUpdateServingAreaResponse" << endl;
 
     inet::Packet *pkt = check_and_cast<inet::Packet *>(msg);
     auto responseMsg = pkt->removeAtFront<UpdateServingAreaResponse>();
