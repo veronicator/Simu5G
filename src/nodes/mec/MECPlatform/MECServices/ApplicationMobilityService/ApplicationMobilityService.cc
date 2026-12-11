@@ -218,6 +218,7 @@ void ApplicationMobilityService::handleMessage(cMessage *msg)
                                 << " eventTrgCell=" << migration->trgCellId << endl;
                         EV << "AMS::no app contexts need migration for MEC host "
                            << migration->mecHostName << endl;
+                    }
                 }
                 else {
                     EV_INFO << "AMS::migration timer has no pending batch - timerId="
