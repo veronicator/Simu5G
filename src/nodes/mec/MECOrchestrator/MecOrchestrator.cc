@@ -67,6 +67,8 @@ void MecOrchestrator::initialize(int stage)
         terminationTime = par("terminationTime").doubleValue();
         removalWaitingTime = par("removalWaitingTime").doubleValue();
         uplinkMigrationTimeSignal_ = registerSignal("uplinkMigrationTime");
+        downlinkMigrationTimeTargetToMeoSignal_ = registerSignal("downlinkMigrationTimeTargetToMeo");
+        migrationContextDeferredSignal_ = registerSignal("migrationContextDeferred");
 
         getConnectedMecHosts();
         onboardApplicationPackages();
@@ -155,8 +157,18 @@ void MecOrchestrator::handleMessage(cMessage *msg)
 void MecOrchestrator::deferMigrationRequest(cMessage *msg)
 {
     if (strcmp(msg->getName(), "DeferredMigrationRequest") != 0) {
-        EV << "MecOrchestrator::deferMigrationRequest - delaying migration request until the in-flight migration completes"
-           << endl;
+        auto pkt = check_and_cast<inet::Packet *>(msg);
+        auto mepmMsg = pkt->peekAtFront<MECMessage>();
+        EV_INFO << "MEO::deferring migration request - messageId=" << msg->getId()
+                << " type=" << mepmMsg->getType()
+                << " at=" << simTime()
+                << " retryInterval=0.01s reason=in-flight-migration" << endl;
+        if (!strcmp(mepmMsg->getType(), MIGRATE_MEAPP) ||
+                !strcmp(mepmMsg->getType(), MIGRATE_MEAPPS)) {
+            auto triggerMsg = pkt->peekAtFront<TriggerMigrationAppMessage>();
+            for (size_t i = 0; i < triggerMsg->getContextIds().size(); ++i)
+                emit(migrationContextDeferredSignal_, 1L);
+        }
         msg->setName("DeferredMigrationRequest");
     }
     scheduleAt(simTime() + 0.01, msg);
@@ -203,16 +215,14 @@ void MecOrchestrator::socketDataArrived(inet::TcpSocket *socket, inet::Packet *m
                 auto triggerMsg = inet::dynamicPtrCast<const TriggerMigrationAppMessage>(mepmMsg);
                 if (triggerMsg == nullptr)
                     throw cRuntimeError("MecOrchestrator::socketDataArrived - invalid MIGRATE_MEAPP message");
-//                emit(uplinkMigrationTimeSignal_,
-//                        simTime() - triggerMsg->getNotificationTimestamp());
+//                emit(uplinkMigrationTimeSignal_, simTime() - triggerMsg->getNotificationTimestamp());
                 migrateMecApp(new Packet("TriggerMigrateAppMessage", mepmMsg));
             }
             else if (!strcmp(mepmMsg->getType(), MIGRATE_MEAPPS)) {
                 auto triggerMsg = inet::dynamicPtrCast<const TriggerMigrationAppMessage>(mepmMsg);
                 if (triggerMsg == nullptr)
                     throw cRuntimeError("MecOrchestrator::socketDataArrived - invalid MIGRATE_MEAPPS message");
-                emit(uplinkMigrationTimeSignal_,
-                        simTime() - triggerMsg->getNotificationTimestamp());
+                emit(uplinkMigrationTimeSignal_, simTime() - triggerMsg->getTimestamp());
                 migrateMecApps(new Packet("TriggerMigrateAppMessage", mepmMsg));
             }
 
@@ -532,6 +542,7 @@ void MecOrchestrator::migrateMecApp(cMessage *msg) {
 
     EV << "MecOrchestrator::migrateMecApp" << endl;
     inet::Packet *pkt = check_and_cast<inet::Packet *>(msg);
+    const bool deferredRetry = strcmp(msg->getName(), "DeferredMigrationRequest") == 0;
     auto mepmMsg = pkt->peekAtFront<TriggerMigrationAppMessage>();
     AssociateId associateId = mepmMsg->getAssociateId();
     // note: only "UE_IPv4_ADDRESS" type is supported for now
@@ -549,6 +560,19 @@ void MecOrchestrator::migrateMecApp(cMessage *msg) {
     }
     MacNodeId srcCellId = mepmMsg->getSrcCellId();
     MacNodeId trgCellId = mepmMsg->getTrgCellId();
+
+    if (!deferredRetry) {
+        EV_INFO << "MEO::UE migration trigger - type=" << mepmMsg->getType()
+                << " UE=" << associateId.getType() << ":" << associateId.getValue()
+                << " srcCell=" << srcCellId << " trgCell=" << trgCellId
+                << " contextIds=[";
+        for (size_t i = 0; i < contextIds.size(); ++i)
+            EV_INFO << (i == 0 ? "" : ",") << contextIds[i];
+        EV_INFO << "] resolvedActiveInstances=[";
+        for (size_t i = 0; i < appInstanceIds.size(); ++i)
+            EV_INFO << (i == 0 ? "" : ",") << appInstanceIds[i];
+        EV_INFO << "]" << endl;
+    }
 
     EV << "MecOrchestrator::migrateMecApp - UE handover: associateId="
        << associateId.getType() << ":" << associateId.getValue()
@@ -577,6 +601,14 @@ void MecOrchestrator::migrateMecApp(cMessage *msg) {
                 activeApp.ueAddress == ueAddress &&
                 std::find(appInstanceIds.begin(), appInstanceIds.end(), activeApp.mecAppInstanceId) != appInstanceIds.end() &&
                 tmpMeAppMap.find(activeApp.contextId) != tmpMeAppMap.end()) {
+            const auto& inFlight = tmpMeAppMap.at(activeApp.contextId);
+            if (!deferredRetry)
+                EV_INFO << "MEO::deferring UE migration - contextId=" << activeApp.contextId
+                        << " requestedInstance=" << activeApp.mecAppInstanceId
+                        << " inFlightMigrationId=" << inFlight.migrationId
+                        << " inFlightTargetHost="
+                        << (inFlight.mecHost != nullptr ? inFlight.mecHost->getFullPath() : "<null>")
+                        << endl;
             deferMigrationRequest(pkt);
             return;
         }
@@ -604,6 +636,14 @@ void MecOrchestrator::migrateMecApp(cMessage *msg) {
                     EV << "MecOrchestrator::migrateMecApp - matched app instance "
                        << appInstanceId << " for contextId=" << oldMecApp.contextId << endl;
                     if (tmpMeAppMap.find(oldMecApp.contextId) != tmpMeAppMap.end()) {
+                        const auto& inFlight = tmpMeAppMap.at(oldMecApp.contextId);
+                        if (!deferredRetry)
+                            EV_INFO << "MEO::deferring UE migration - contextId=" << oldMecApp.contextId
+                                    << " requestedInstance=" << appInstanceId
+                                    << " inFlightMigrationId=" << inFlight.migrationId
+                                    << " inFlightTargetHost="
+                                    << (inFlight.mecHost != nullptr ? inFlight.mecHost->getFullPath() : "<null>")
+                                    << endl;
                         deferMigrationRequest(pkt);
                         return;
                     }
@@ -613,6 +653,12 @@ void MecOrchestrator::migrateMecApp(cMessage *msg) {
                            << " with target-cell MEC host "
                            << (mecHost != nullptr ? mecHost->getFullPath() : "<null>") << endl;
                         if (oldMecApp.mecHost == mecHost) { // check if the target cell is associated to the source mec host or not
+                            EV_INFO << "MEO::UE migration skipped - contextId=" << oldMecApp.contextId
+                                    << " activeInstance=" << oldMecApp.mecAppInstanceId
+                                    << " activeHost="
+                                    << (oldMecApp.mecHost != nullptr ? oldMecApp.mecHost->getFullPath() : "<null>")
+                                    << " targetCell=" << trgCellId
+                                    << " reason=active-host-serves-target-cell" << endl;
                             EV << "MecOrchestrator::migrateMecApp - host match: "
                                << (mecHost != nullptr ? mecHost->getFullPath() : "<null>")
                                << " serves target cell " << trgCellId
@@ -732,6 +778,7 @@ void MecOrchestrator::migrateMecApps(cMessage *msg) {
 
     EV << "MecOrchestrator::migrateMecApps" << endl;
     inet::Packet *pkt = check_and_cast<inet::Packet *>(msg);
+    const bool deferredRetry = strcmp(msg->getName(), "DeferredMigrationRequest") == 0;
     auto mepmMsg = pkt->peekAtFront<TriggerMigrationAppMessage>();
     // note: only "UE_IPv4_ADDRESS" type is supported for now
     std::vector<std::string> appInstanceIds = mepmMsg->getAppInstanceIds();
@@ -747,11 +794,31 @@ void MecOrchestrator::migrateMecApps(cMessage *msg) {
     }
     MacNodeId trgCellId = mepmMsg->getTrgCellId();
 
+    if (!deferredRetry) {
+        EV_INFO << "MEO::host migration batch trigger - type=" << mepmMsg->getType()
+                << " targetCell=" << trgCellId
+                << " contextIds=[";
+        for (size_t i = 0; i < contextIds.size(); ++i)
+            EV_INFO << (i == 0 ? "" : ",") << contextIds[i];
+        EV_INFO << "] activeInstances=[";
+        for (size_t i = 0; i < appInstanceIds.size(); ++i)
+            EV_INFO << (i == 0 ? "" : ",") << appInstanceIds[i];
+        EV_INFO << "]" << endl;
+    }
+
     for (const auto& contextApp : meAppMap) {
         const auto& activeApp = contextApp.second;
         if (activeApp.lifecycle == MecAppLifecycle::ACTIVE &&
                 std::find(appInstanceIds.begin(), appInstanceIds.end(), activeApp.mecAppInstanceId) != appInstanceIds.end() &&
                 tmpMeAppMap.find(activeApp.contextId) != tmpMeAppMap.end()) {
+            const auto& inFlight = tmpMeAppMap.at(activeApp.contextId);
+            if (!deferredRetry)
+                EV_INFO << "MEO::deferring host migration batch - contextId=" << activeApp.contextId
+                        << " activeInstance=" << activeApp.mecAppInstanceId
+                        << " inFlightMigrationId=" << inFlight.migrationId
+                        << " inFlightTargetHost="
+                        << (inFlight.mecHost != nullptr ? inFlight.mecHost->getFullPath() : "<null>")
+                        << endl;
             deferMigrationRequest(pkt);
             return;
         }
@@ -764,6 +831,14 @@ void MecOrchestrator::migrateMecApps(cMessage *msg) {
             if (oldMecApp.lifecycle == MecAppLifecycle::ACTIVE &&
                     oldMecApp.mecAppInstanceId.compare(appInstanceId) == 0) {
                 if (tmpMeAppMap.find(oldMecApp.contextId) != tmpMeAppMap.end()) {
+                    const auto& inFlight = tmpMeAppMap.at(oldMecApp.contextId);
+                    if (!deferredRetry)
+                        EV_INFO << "MEO::deferring host migration batch - contextId=" << oldMecApp.contextId
+                                << " activeInstance=" << appInstanceId
+                                << " inFlightMigrationId=" << inFlight.migrationId
+                                << " inFlightTargetHost="
+                                << (inFlight.mecHost != nullptr ? inFlight.mecHost->getFullPath() : "<null>")
+                                << endl;
                     deferMigrationRequest(pkt);
                     return;
                 }
@@ -771,6 +846,12 @@ void MecOrchestrator::migrateMecApps(cMessage *msg) {
                 for (auto mecHost: cellToMecHosts[trgCellId]) {
                     if (oldMecApp.mecHost == mecHost) { // check if the target cell is associated to the source mec host or not
                         sameCoverageArea = true;
+                        EV_INFO << "MEO::host migration skipped - contextId=" << oldMecApp.contextId
+                                << " activeInstance=" << oldMecApp.mecAppInstanceId
+                                << " activeHost="
+                                << (oldMecApp.mecHost != nullptr ? oldMecApp.mecHost->getFullPath() : "<null>")
+                                << " targetCell=" << trgCellId
+                                << " reason=active-host-serves-target-cell" << endl;
                         break;
                     }
                 }
@@ -788,8 +869,16 @@ void MecOrchestrator::migrateMecApps(cMessage *msg) {
 
                     if (bestHost != nullptr) {
                         int migrationId = nextMigrationId_++;
+                        EV_INFO << "MEO::host migration target selected - contextId=" << contextId
+                                << " activeInstance=" << oldMecApp.mecAppInstanceId
+                                << " sourceHost="
+                                << (oldMecApp.mecHost != nullptr ? oldMecApp.mecHost->getFullPath() : "<null>")
+                                << " targetCell=" << trgCellId
+                                << " targetHost=" << bestHost->getFullPath()
+                                << " migrationId=" << migrationId << endl;
                         auto createAppMsg = inet::makeShared<CreateAppMessage>();
                         createAppMsg->setType(MIGRATE_MEAPP);
+                        createAppMsg->setTimestamp(simTime());
                         createAppMsg->setMigrationId(migrationId);
 
                         createAppMsg->setUeAppID(oldMecApp.mecUeAppID);
@@ -1106,6 +1195,7 @@ void MecOrchestrator::handleMigrateAppAck(cMessage *msg)
      // requestId field used to send the ueAppID of interest to UALCMP
      meoMsg->setRequestId(tmpMecApp.mecUeAppID);
      meoMsg->setSuccess(true);
+     meoMsg->setTimestamp(mepmMsg->getTimestamp());
 
      processingTime += instantiationTime;
      scheduleAt(simTime() + processingTime, meoMsg);
@@ -1140,6 +1230,18 @@ void MecOrchestrator::sendMigrateAppContext(bool result, int ueAppId, int contex
     if (pendingDeleteMeApps.find(migrationId) != pendingDeleteMeApps.end()) {
         throw cRuntimeError("MecOrchestrator::sendMigrateAppContext - duplicate migrationId %d", migrationId);
     }
+
+    EV_INFO << "MEO::migration completed; promoting target instance - migrationId="
+            << migrationId << " contextId=" << contextId
+            << " sourceHost="
+            << (sourceIt->second.mecHost != nullptr ? sourceIt->second.mecHost->getFullPath() : "<null>")
+            << " sourceInstance=" << sourceIt->second.mecAppInstanceId
+            << " targetHost="
+            << (targetIt->second.mecHost != nullptr ? targetIt->second.mecHost->getFullPath() : "<null>")
+            << " targetInstance=" << targetIt->second.mecAppInstanceId << endl;
+
+    if (mepmSentTime != SIMTIME_ZERO)
+        emit(downlinkMigrationTimeTargetToMeoSignal_, simTime() - mepmSentTime);
 
     mecAppMapEntry oldMecApp = sourceIt->second;
     oldMecApp.lifecycle = MecAppLifecycle::SOURCE_PENDING_DELETE;

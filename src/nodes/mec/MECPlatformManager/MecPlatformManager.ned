@@ -42,7 +42,10 @@ simple MecPlatformManager
 		
         @signal[delayUpdateServingArea];
     	@statistic[delayUpdateServingArea](title="delay update mec host serving area"; unit="s"; source="delayUpdateServingArea"; record=last,mean,vector);
-		
+
+        @signal[downlinkMigrationTimeMeoToTarget];
+    	@statistic[downlinkMigrationTimeMeoToTarget](title="downlink time to request relocation for a migrating app instance: MEO to target-host path"; unit="s"; source="downlinkMigrationTimeMeoToTarget"; record=last,mean,vector);
+
 		@signal[migrationPktSize];
     	@statistic[migrationPktSize](title="migration packet size"; unit="B"; source="migrationPktSize"; record=last,mean,vector);
 

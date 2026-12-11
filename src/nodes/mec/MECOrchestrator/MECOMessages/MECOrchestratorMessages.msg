@@ -45,6 +45,7 @@ message MECOrchestratorMessage {
     int migrationId; // identifies one migration independently of the app context
     string type; // trigger of mecApp setup or termination 	 
     bool success;   
+    simtime_t timestamp;
 }
 
 class MECMessage extends inet::FieldsChunk {

@@ -50,6 +50,7 @@ class MecPlatformManager : public cSimpleModule, public inet::TcpSocket::ICallba
     simsignal_t meoConnectionTimeSignal_;
     // delay to update mec host serving area at the MEO
     simsignal_t delayUpdateAreaSignal_;
+    simsignal_t downlinkMigrationTimeSignal_;
     simsignal_t migrationPktSizeSignal_;
 
     simtime_t startMeoConnection;

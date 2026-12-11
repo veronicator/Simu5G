@@ -29,14 +29,16 @@ public:
     std::string mecHostAddress;
     std::string mecHostName;
     MacNodeId srcCellId;
+    MacNodeId trgCellId;
 
     TimerMigrationTriggerMessage(simtime_t time, std::string hostAddress,
-            std::string hostName, MacNodeId cellId)
+            std::string hostName, MacNodeId srcCell, MacNodeId trgCell)
         : cMessage("timerTriggerAppMigration"),
           arrivalNotificationTime(time),
           mecHostAddress(std::move(hostAddress)),
           mecHostName(std::move(hostName)),
-          srcCellId(cellId)
+          srcCellId(srcCell),
+          trgCellId(trgCell)
     {
     }
 };
@@ -169,6 +171,12 @@ void ApplicationMobilityService::handleMessage(cMessage *msg)
                     std::vector<int> contextIds = std::move(pending->second);
                     pendingContextIdsByHost_.erase(pending);
                     std::vector<int> contextIdsToMigrate;
+                    EV_INFO << "AMS::migration timer fired - timerId=" << migration->getId()
+                            << " host=" << migration->mecHostName
+                            << " eventSrcCell=" << migration->srcCellId
+                            << " eventTrgCell=" << migration->trgCellId
+                            << " batchTargetCell=" << migration->srcCellId
+                            << " pendingContexts=" << contextIds.size() << endl;
                     for (int contextId : contextIds) {
                         auto ueTargetCell = latestUeTargetCellByContext_.find(contextId);
                         if (ueTargetCell != latestUeTargetCellByContext_.end() &&
@@ -178,21 +186,44 @@ void ApplicationMobilityService::handleMessage(cMessage *msg)
                                << " now serves the latest UE target cell "
                                << ueTargetCell->second << "; keeping contextId="
                                << contextId << " on its current host" << endl;
+                            EV_INFO << "AMS::migration timer decision - timerId="
+                                    << migration->getId() << " contextId=" << contextId
+                                    << " decision=keep-on-current-host latestUeTargetCell="
+                                    << ueTargetCell->second << endl;
                             continue;
                         }
 
                         contextIdsToMigrate.push_back(contextId);
+                        EV_INFO << "AMS::migration timer decision - timerId="
+                                << migration->getId() << " contextId=" << contextId
+                                << " decision=include-in-host-batch" << endl;
                     }
 
-                    if (!contextIdsToMigrate.empty())
+                    if (!contextIdsToMigrate.empty()) {
+                        EV_INFO << "AMS::sending host migration batch - timerId="
+                                << migration->getId() << " host=" << migration->mecHostName
+                                << " batchTargetCell=" << migration->srcCellId
+                                << " contextIds=[";
+                        for (size_t i = 0; i < contextIdsToMigrate.size(); ++i)
+                            EV_INFO << (i == 0 ? "" : ",") << contextIdsToMigrate[i];
+                        EV_INFO << "]" << endl;
                         mecPlatformManager_->triggerMecAppsMigration(
                                 simTime(), migration->arrivalNotificationTime,
                                 contextIdsToMigrate, migration->srcCellId);
-                    else
+                    }
+                    else {
+                        EV_INFO << "AMS::host migration batch empty - timerId="
+                                << migration->getId() << " host=" << migration->mecHostName
+                                << " eventSrcCell=" << migration->srcCellId
+                                << " eventTrgCell=" << migration->trgCellId << endl;
                         EV << "AMS::no app contexts need migration for MEC host "
                            << migration->mecHostName << endl;
                 }
                 else {
+                    EV_INFO << "AMS::migration timer has no pending batch - timerId="
+                            << migration->getId() << " host=" << migration->mecHostName
+                            << " eventSrcCell=" << migration->srcCellId
+                            << " eventTrgCell=" << migration->trgCellId << endl;
                     EV_WARN << "AMS::no pending app contexts for MEC host "
                             << migration->mecHostAddress << " when migration timer fired" << endl;
                 }
@@ -920,13 +951,27 @@ void ApplicationMobilityService::handleHostMobilityNotification(const nlohmann::
         // source cell of serving mec host before handover -> should be target migration cell
         MacNodeId srcCellId = hmsNotification->getSrcCellId();
         // target cell of mec host after handover
-//        MacNodeId trgCellId = hmsNotification->getTrgCellId();
+        MacNodeId trgCellId = hmsNotification->getTrgCellId();
 
         pendingContextIdsByHost_[servingHostAddress] =
             registrationResources_->getContextIdsFromMecHostAddress(servingHostAddress);
+        const auto& pendingContextIds = pendingContextIdsByHost_[servingHostAddress];
+        EV_INFO << "AMS::host mobility notification - host=" << servingHostName
+                << " address=" << servingHostAddress
+                << " eventSrcCell=" << srcCellId << " eventTrgCell=" << trgCellId
+                << " batchTargetCell=" << srcCellId
+                << " pendingContexts=" << pendingContextIds.size() << endl;
+        for (int contextId : pendingContextIds)
+            EV_INFO << "AMS::host mobility pending context - host=" << servingHostName
+                    << " contextId=" << contextId << endl;
         cMessage *m = new TimerMigrationTriggerMessage(arrivalHmsNotificationTime,
-                std::move(servingHostAddress), std::move(servingHostName), srcCellId);
+                std::move(servingHostAddress), std::move(servingHostName), srcCellId, trgCellId);
         scheduleAt(simTime() + waitingTimeTriggerMigration_, m);
+        EV_INFO << "AMS::scheduled host migration timer - timerId=" << m->getId()
+                << " host=" << hmsNotification->getMecHostName()
+                << " eventSrcCell=" << srcCellId << " eventTrgCell=" << trgCellId
+                << " batchTargetCell=" << srcCellId
+                << " fireAt=" << simTime() + waitingTimeTriggerMigration_ << endl;
 
     }
 
@@ -947,9 +992,14 @@ void ApplicationMobilityService::handleCellChangeNotification(const nlohmann::or
         Ecgi srcEcgi = cellChangeNotification->getSrcEcgi();
         Ecgi trgEcgi = cellChangeNotification->getTrgEcgi();
 
-        EV << "AMS::CellChangeNotification - srcCellId " << srcEcgi.getCellId() << "; trgCellId " << trgEcgi.getCellId() << endl;
+        EV_INFO << "AMS::UE cell-change notification - srcCell=" << srcEcgi.getCellId()
+                << " trgCell=" << trgEcgi.getCellId()
+                << " UE-count=" << associateIds.size() << endl;
 
         for (const auto& ueAssociateId : associateIds) {
+            EV_INFO << "AMS::UE cell-change - UE=" << ueAssociateId.getType() << ":"
+                << ueAssociateId.getValue() << " srcCell=" << srcEcgi.getCellId()
+                << " trgCell=" << trgEcgi.getCellId() << endl;
             std::vector<int> migratableContextIds;
             const auto appInstanceIds =
                 registrationResources_->getAppInstanceIds({ueAssociateId});
@@ -979,6 +1029,7 @@ void ApplicationMobilityService::handleCellChangeNotification(const nlohmann::or
                         pendingHostMigration =
                             std::find(pendingIds.begin(), pendingIds.end(), contextId) != pendingIds.end();
                     }
+                    const bool contextWasPending = pendingHostMigration;
 
                     // The MEO may already have applied the host's serving-area update
                     // before its HMS notification reaches the AMS. It alone knows if
@@ -1014,6 +1065,14 @@ void ApplicationMobilityService::handleCellChangeNotification(const nlohmann::or
                            << " removed from pending host migration; issuing UE-specific migration" << endl;
                     }
 
+                    EV_INFO << "AMS::UE mobility decision - UE=" << ueAssociateId.getValue()
+                            << " contextId=" << contextId
+                            << " registeredHost=" << regInfo->getMecHostName()
+                            << " registeredHostAddress=" << regInfo->getMecHostAddress()
+                            << " pendingHostMigration=" << contextWasPending
+                            << " hostServesTarget=" << hostAlreadyServesTarget
+                            << " decision=forward-to-MEO" << endl;
+
                     if (std::find(migratableContextIds.begin(), migratableContextIds.end(), contextId) ==
                             migratableContextIds.end())
                         migratableContextIds.push_back(contextId);
@@ -1021,6 +1080,13 @@ void ApplicationMobilityService::handleCellChangeNotification(const nlohmann::or
             }
 
             if (!migratableContextIds.empty()) {
+                EV_INFO << "AMS::sending UE migration trigger - UE=" << ueAssociateId.getValue()
+                        << " srcCell=" << srcEcgi.getCellId()
+                        << " trgCell=" << trgEcgi.getCellId()
+                        << " contextIds=[";
+                for (size_t i = 0; i < migratableContextIds.size(); ++i)
+                    EV_INFO << (i == 0 ? "" : ",") << migratableContextIds[i];
+                EV_INFO << "]" << endl;
                 EV << "AMS::CellChangeNotification - forwarding UE mobility request for "
                    << migratableContextIds.size() << " app context(s)" << endl;
                 mecPlatformManager_->triggerMecAppMigration(simTime(), notificationTimestamp,

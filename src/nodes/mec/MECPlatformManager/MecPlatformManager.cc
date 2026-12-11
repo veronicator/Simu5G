@@ -28,6 +28,7 @@ void MecPlatformManager::initialize(int stage)
     meoConnectionTimeSignal_ = registerSignal("meoConnectionTime");
     delayUpdateAreaSignal_ = registerSignal("delayUpdateServingArea");
     migrationPktSizeSignal_ = registerSignal("migrationPktSize");
+    downlinkMigrationTimeSignal_ = registerSignal("downlinkMigrationTimeMeoToTarget");
 
     cSimpleModule::initialize(stage);
     // avoid multiple initializations
@@ -254,6 +255,10 @@ void MecPlatformManager::instantiateMigratingMecApp(cMessage *msg)
         migrateAckMsg->setInstanceId(res->instanceId.c_str());
         migrateAckMsg->setModuleId(res->reference->getId());
         migrateAckMsg->setEndPoint(res->endPoint);
+        if (meoMsg->getTimestamp() != SIMTIME_ZERO) {
+            emit(downlinkMigrationTimeSignal_, simTime() - meoMsg->getTimestamp());
+            migrateAckMsg->setTimestamp(simTime());
+        }
     }
 
     migrateAckMsg->setMepmId(getId());

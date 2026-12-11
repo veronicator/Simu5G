@@ -44,8 +44,14 @@ simple MecOrchestratorApp
         double removalWaitingTime @unit(s) = default(20s);
 
         @signal[uplinkMigrationTime];
-        @statistic[uplinkMigrationTime](title="Uplink migration trigger time: mobility notification reception at AMS to trigger reception at MEO"; unit="s"; source="uplinkMigrationTime"; record=mean,vector);
+        @statistic[uplinkMigrationTime](title="uplink migration trigger time: mobility notification reception at AMS to trigger reception at MEO"; unit="s"; source="uplinkMigrationTime"; record=mean,vector,count);
 
+        @signal[downlinkMigrationTimeTargetToMeo];
+        @statistic[downlinkMigrationTimeTargetToMeo](title="downlink time to request relocation for a migrating app instance: target-host to MEO path (ACK reception)"; unit="s"; source="downlinkMigrationTimeTargetToMeo"; record=mean,vector,count);
+
+        @signal[migrationContextDeferred];
+        @statistic[migrationContextDeferred](source=migrationContextDeferred; record=count,vector; interpolationmode=none);
+        
     gates:
         output socketOut;
         input socketIn;

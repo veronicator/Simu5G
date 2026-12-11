@@ -126,6 +126,8 @@ class MecOrchestrator : public cSimpleModule, public inet::TcpSocket::ICallback
     double terminationTime;
     double removalWaitingTime;
     simsignal_t uplinkMigrationTimeSignal_;
+    simsignal_t downlinkMigrationTimeTargetToMeoSignal_;
+    simsignal_t migrationContextDeferredSignal_;
 
   public:
     const ApplicationDescriptor *getApplicationDescriptorByAppName(const std::string& appName) const;

@@ -40,6 +40,7 @@ simsignal_t UERequestCbrApp::responseTimeSignal_ = registerSignal("responseTime"
 simsignal_t UERequestCbrApp::instantiationTimeSignal_ = registerSignal("instantiationTime");
 simsignal_t UERequestCbrApp::migrationTimeSignal_ = registerSignal("migrationTime");
 simsignal_t UERequestCbrApp::migrationTimeTotalSignal_ = registerSignal("migrationTimeTotal");
+simsignal_t UERequestCbrApp::updateUEAppTimeSignal_ = registerSignal("updateUEAppTime");
 
 UERequestCbrApp::~UERequestCbrApp()
 {
@@ -276,8 +277,11 @@ void UERequestCbrApp::handleMigrateMECRequestCbrApp(cMessage *msg)
         simtime_t migrationTime = stopMigration - startMigration;
         // migration time from start migration in AMS to address update on ueApp
         simtime_t migrationTimeTotal = simTime() - startMigration;
+        // time to update the ueApp endpoint with the new mecApp address (from MEO MIGRATE_CONTEXT_APP msg)
+        simtime_t updateUEAppTime = simTime() - stopMigration;
 
         emit(migrationTimeSignal_, migrationTime);
+        emit(updateUEAppTimeSignal_, updateUEAppTime);
         emit(migrationTimeTotalSignal_, migrationTimeTotal);
 
         mecAppAddress_ = L3AddressResolver().resolve(pkt->getIpAddress());

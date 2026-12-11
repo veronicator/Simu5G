@@ -70,6 +70,8 @@ simple UERequestCbrApp like IApp
         @signal[migrationTimeTotal];
         @statistic[migrationTimeTotal](title="appMigrationTimeTotal"; unit="s"; source="migrationTimeTotal"; record=vector,mean);
 
+        @signal[updateUEAppTime];
+        @statistic[updateUEAppTime](title="Time to update UE application endpoint after MECApp instance migration completion"; unit="s"; source="updateUEAppTime"; record=vector,mean);
 
     gates:
         output socketOut;

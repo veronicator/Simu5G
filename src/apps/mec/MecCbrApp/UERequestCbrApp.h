@@ -78,6 +78,7 @@ class UERequestCbrApp : public cSimpleModule
     static simsignal_t downLinkTimeSignal_;
     static simsignal_t responseTimeSignal_;
     static simsignal_t instantiationTimeSignal_;
+    static simsignal_t updateUEAppTimeSignal_;
     static simsignal_t migrationTimeSignal_;
     static simsignal_t migrationTimeTotalSignal_;
 
